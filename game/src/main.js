@@ -9,6 +9,12 @@ import { createInput } from './input.js';
 import { createAudio } from './audio.js';
 import { stageShot } from './shots.js';
 
+// Boot once. Served over http, this module entry boots the game.
+// Opened from file://, browsers block module scripts, so
+// index.html falls back to bundle.js: the same src files
+// concatenated into one classic script by tools/bundle-game.mjs.
+// The flag stops a slow module load from double-starting.
+function boot() {
 const canvas = document.getElementById('game');
 canvas.width = VIEW.width;
 canvas.height = VIEW.height;
@@ -46,6 +52,48 @@ const state = {
   muted: false,
   bestLapStored: 0,
   lastBeep: -1,
+};
+
+// Test hooks: a text view of the live state and a deterministic
+// stepper, so automated playtests can drive the game frame by
+// frame and read back exactly what the screen shows. Coordinate
+// note: world x east, y south, metres; progress is metres raced.
+window.render_game_to_text = () => {
+  const race = state.race;
+  const payload = {
+    screen: state.screen,
+    carIdx: state.carIdx,
+    trackIdx: state.trackIdx,
+    diffIdx: state.diffIdx,
+    race: race ? {
+      phase: race.phase,
+      time: Number(race.time.toFixed(2)),
+      track: race.track.def.name,
+      player: {
+        lap: race.player.lap,
+        position: race.player.position,
+        speedKmh: Math.round(Math.abs(race.player.speed) * 3.6),
+        progress: Math.round(race.player.progress),
+        nitro: Math.round(race.player.nitro),
+        drifting: race.player.drifting,
+        finished: race.player.finished,
+      },
+      order: race.order.map((c) => c.short),
+      goatsActive: race.goats.filter((g) => g.active && !g.fled).length,
+    } : null,
+  };
+  return JSON.stringify(payload);
+};
+window.advanceTime = (ms) => {
+  if (state.screen !== 'race' || !state.race) { render(ctx, state); return; }
+  const steps = Math.max(1, Math.round(ms / (1000 / 60)));
+  for (let i = 0; i < steps; i++) {
+    stepRace(state.race, input.poll(), STEP);
+    updateFx(state.fx, state.race, STEP);
+    if (state.race.phase === PHASE_DONE) { state.screen = 'results'; break; }
+  }
+  state.frame += steps;
+  render(ctx, state);
 };
 state.bestLapStored = loadBest(TRACKS[0].id);
 
@@ -148,4 +196,10 @@ if (shot) {
     render(ctx, state);
   };
   requestAnimationFrame(frame);
+}
+}
+
+if (!window.__gameBooted) {
+  window.__gameBooted = true;
+  boot();
 }

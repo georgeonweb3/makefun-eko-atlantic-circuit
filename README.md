@@ -12,7 +12,13 @@ Eko Atlantic Circuit: Harmattan Grand Prix — a 3-lap, 8-car top-down grand pri
 node serve.ts
 ```
 
-Then open http://localhost:8080 in a desktop browser. Drive with WASD or arrows (or the mouse), handbrake-drift with Space, nitro with Shift, reset to track with C, pause with P, mute with M. Everything runs offline from static files — no network request, no build step.
+Then open http://localhost:8080 in a desktop browser. Drive with WASD or arrows (or the mouse), handbrake-drift with Space, nitro with Shift, reset to track with C, pause with P, mute with M. Touch works too: hold a finger down to go, drag to steer, hold low to brake, second finger for nitro. Everything runs offline from static files — no network request, no build step. Opening `game/index.html` straight from disk (file://) works too: where browsers block module scripts, the page falls back to `game/bundle.js`, the same `game/src` modules as one classic script (regenerate with `node tools/bundle-game.mjs`).
+
+## Proof it plays
+
+- Headless sim suite over the pure race sim (`game/src/world.js`): 15/15 checks pass. Same seed twice gives a byte-identical classification; all 3 cars finish all 3 circuits; the 8-car field spreads 19.6s over 3 laps; a driver who never brakes takes 354s against 127s for braking early, so corners genuinely reward braking; random-input fuzzing never produces a NaN.
+- Browser playtest (Playwright, real keyboard and touch pointers): title → countdown → racing, throttle, steering, pause, restart and touch driving all pass, zero page errors, and the file:// open reaches the title screen.
+- `node main.ts` run twice writes byte-identical output (dossier.json sha256 `282213d4…fea91c` both runs).
 
 ---
 

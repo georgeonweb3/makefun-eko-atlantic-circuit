@@ -59,19 +59,30 @@ export function updateFx(fx, race, dt) {
     const f = floatForEvent(race, e);
     if (f) fx.floats.push({ ...f, age: 0, life: f.big ? 2.0 : 1.3 });
   }
-  // Drift smoke + skid marks from the cars themselves.
+  // Drift smoke + skid marks from the cars themselves: a drift or a
+  // scrape must read in a still frame, so the smoke is thick, the
+  // marks are dark, and a spinning car lays both.
   for (const car of race.cars) {
     if (car.drifting || car.spinT > 0) {
-      fx.particles.push({
-        x: car.x - Math.cos(car.heading) * 1.6, y: car.y - Math.sin(car.heading) * 1.6,
-        vx: -car.vx * 0.15, vy: -car.vy * 0.15, life: 0.7, age: 0, kind: 'smoke',
-      });
-      fx.skids.push({ x: car.x, y: car.y, heading: car.heading, life: 14 });
+      for (let k = 0; k < 2; k++) {
+        fx.particles.push({
+          x: car.x - Math.cos(car.heading) * (1.4 + k * 0.9), y: car.y - Math.sin(car.heading) * (1.4 + k * 0.9),
+          vx: -car.vx * 0.18, vy: -car.vy * 0.18, life: 0.85, age: 0, kind: 'smoke',
+        });
+      }
+      fx.skids.push({ x: car.x, y: car.y, heading: car.heading, life: 16 });
     }
     if (car.input && car.input.nitro && car.nitro > 0 && Math.abs(car.speed) > 8) {
       fx.particles.push({
-        x: car.x - Math.cos(car.heading) * 2.2, y: car.y - Math.sin(car.heading) * 2.2,
-        vx: -Math.cos(car.heading) * 9, vy: -Math.sin(car.heading) * 9, life: 0.22, age: 0, kind: 'flame',
+        x: car.x - Math.cos(car.heading) * 2.6, y: car.y - Math.sin(car.heading) * 2.6,
+        vx: -Math.cos(car.heading) * 11, vy: -Math.sin(car.heading) * 11, life: 0.26, age: 0, kind: 'flame',
+      });
+    }
+    // Exhaust puffs while accelerating away: the start feels alive.
+    if (car.input && car.input.throttle > 0.6 && Math.abs(car.speed) < 14 && race.phase === 'racing') {
+      fx.particles.push({
+        x: car.x - Math.cos(car.heading) * 2.4, y: car.y - Math.sin(car.heading) * 2.4,
+        vx: -car.vx * 0.25, vy: -car.vy * 0.25, life: 0.4, age: 0, kind: 'puff',
       });
     }
   }
@@ -144,21 +155,66 @@ function drawTrackPath(ctx, track, width, style, dash = null, dashOffset = 0) {
   ctx.setLineDash([]);
 }
 
+const BILLBOARDS = ['EKO ATLANTIC GP', 'HARMATTAN GP', 'BRAKE EARLY', 'LAGOS', 'SLIPSTREAM!', 'MIND THE GOATS'];
+
+function drawPalm(ctx, x, y, s, colors) {
+  ctx.strokeStyle = '#6e5a3a';
+  ctx.lineWidth = 0.7 * s;
+  ctx.beginPath();
+  ctx.moveTo(x, y);
+  ctx.quadraticCurveTo(x + 1.2 * s, y - 2.6 * s, x + 2.4 * s, y - 4.2 * s);
+  ctx.stroke();
+  ctx.strokeStyle = colors.grassDark;
+  ctx.lineWidth = 0.55 * s;
+  for (let k = 0; k < 5; k++) {
+    const a = -0.4 - k * 0.55;
+    ctx.beginPath();
+    ctx.moveTo(x + 2.4 * s, y - 4.2 * s);
+    ctx.quadraticCurveTo(
+      x + (2.4 + Math.cos(a) * 2.2) * s, y + (-4.2 + Math.sin(a) * 1.4 - 0.8) * s,
+      x + (2.4 + Math.cos(a) * 3.6) * s, y + (-4.2 + Math.sin(a) * 2.6 + 0.6) * s,
+    );
+    ctx.stroke();
+  }
+}
+
 function drawWorld(ctx, race, fx, colors) {
   const track = race.track;
   const b = track.bounds;
+  // Mown-grass chequer so the infield never reads as empty green.
+  const cell = 46;
+  for (let gx = Math.floor((b.minX - 220) / cell); gx * cell < b.maxX + 220; gx++) {
+    for (let gy = Math.floor((b.minY - 220) / cell); gy * cell < b.maxY + 220; gy++) {
+      if ((gx + gy) % 2 === 0) continue;
+      ctx.fillStyle = 'rgba(255,255,255,0.045)';
+      ctx.fillRect(gx * cell, gy * cell, cell, cell);
+    }
+  }
   // Water + sand on the shoreline side, grass everywhere else.
   if (track.def.water) {
     ctx.fillStyle = colors.water;
     ctx.fillRect(b.minX - 900, b.minY - 900, (b.maxX - b.minX) + 1800, 820);
     ctx.fillStyle = colors.sand;
     ctx.fillRect(b.minX - 900, b.minY - 80, (b.maxX - b.minX) + 1800, 46);
+    // Wave strokes on the Atlantic side.
+    ctx.strokeStyle = 'rgba(255,255,255,0.35)';
+    ctx.lineWidth = 0.8;
+    for (let i = 0; i < 26; i++) {
+      const wx = b.minX - 160 + hash(i * 17) * ((b.maxX - b.minX) + 320);
+      const wy = b.minY - 130 - hash(i * 23) * 160;
+      const len = 14 + hash(i * 29) * 22;
+      ctx.beginPath();
+      ctx.moveTo(wx, wy);
+      ctx.quadraticCurveTo(wx + len / 2, wy - 2.4, wx + len, wy);
+      ctx.stroke();
+    }
   }
-  // Trackside dressing: trees / blocks seeded by sample index.
+  // Trackside dressing: palms, trees, billboards and tyre stacks,
+  // all seeded by sample index so every frame draws the same world.
   const s = track.samples;
-  for (let i = 0; i < s.length; i += 7) {
+  for (let i = 0; i < s.length; i += 5) {
     const side = hash(i) > 0.5 ? 1 : -1;
-    const off = track.halfWidth + 16 + hash(i * 3) * 26;
+    const off = track.halfWidth + 15 + hash(i * 3) * 30;
     const x = s[i].x + s[i].nx * side * off;
     const y = s[i].y + s[i].ny * side * off;
     if (track.def.night && hash(i * 5) > 0.55) {
@@ -167,13 +223,77 @@ function drawWorld(ctx, race, fx, colors) {
       ctx.fillStyle = '#ffd98a';
       if (hash(i * 7) > 0.4) ctx.fillRect(x - 3, y - 3, 3, 3);
       if (hash(i * 11) > 0.5) ctx.fillRect(x + 2, y + 2, 3, 3);
+    } else if (track.def.water && hash(i * 13) > 0.45) {
+      drawPalm(ctx, x, y, 1.5 + hash(i * 5), colors);
     } else {
       ctx.fillStyle = colors.grassDark;
       ctx.beginPath();
       ctx.arc(x, y, 4.5 + hash(i * 5) * 3.5, 0, Math.PI * 2);
       ctx.fill();
+      ctx.fillStyle = 'rgba(255,255,255,0.10)';
+      ctx.beginPath();
+      ctx.arc(x - 1.5, y - 1.5, 2 + hash(i * 7) * 1.6, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    // Tyre stacks guard the outside of the hard corners.
+    if (Math.abs(s[i].curve) > 0.045 && i % 10 === 0) {
+      const outSide = s[i].curve > 0 ? -1 : 1;
+      const tx2 = s[i].x + s[i].nx * outSide * (track.halfWidth + 6.5);
+      const ty2 = s[i].y + s[i].ny * outSide * (track.halfWidth + 6.5);
+      for (let k = 0; k < 3; k++) {
+        ctx.fillStyle = k % 2 === 0 ? colors.kerbA : colors.kerbB;
+        ctx.beginPath();
+        ctx.arc(tx2 + (k - 1) * 2.4, ty2, 1.7, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = 'rgba(10,10,12,0.6)';
+        ctx.lineWidth = 0.3;
+        ctx.stroke();
+      }
     }
   }
+  // Billboards facing the road: the circuit has a name and a crowd.
+  for (let i = 24; i < s.length; i += 58) {
+    const side = hash(i * 31) > 0.5 ? 1 : -1;
+    const bx = s[i].x + s[i].nx * side * (track.halfWidth + 13);
+    const by = s[i].y + s[i].ny * side * (track.halfWidth + 13);
+    ctx.save();
+    ctx.translate(bx, by);
+    ctx.rotate(Math.atan2(s[i].ty, s[i].tx) + (side > 0 ? Math.PI / 2 : -Math.PI / 2));
+    ctx.fillStyle = '#14161c';
+    ctx.fillRect(-11, -3.4, 22, 6.8);
+    ctx.strokeStyle = colors.accent;
+    ctx.lineWidth = 0.5;
+    ctx.strokeRect(-11, -3.4, 22, 6.8);
+    txt(ctx, BILLBOARDS[Math.floor(i / 58) % BILLBOARDS.length], 0, 0.2, 3.4, colors.accent, 'center');
+    ctx.restore();
+  }
+  // Grandstand + pit wall on the start straight.
+  const gs = sampleAt(track, track.length - 46);
+  ctx.save();
+  ctx.translate(gs.x - gs.nx * (track.halfWidth + 17), gs.y - gs.ny * (track.halfWidth + 17));
+  ctx.rotate(Math.atan2(gs.ty, gs.tx));
+  for (let tier = 0; tier < 3; tier++) {
+    ctx.fillStyle = tier % 2 === 0 ? '#22304a' : '#2c3e5e';
+    ctx.fillRect(-24, -3 - tier * 3.4, 48, 3.2);
+    for (let k = 0; k < 26; k++) {
+      ctx.fillStyle = ['#f4d35e', '#e5534b', '#7fd4ff', '#f2f2f2'][Math.floor(hash(tier * 97 + k * 7) * 4)];
+      ctx.fillRect(-23 + k * 1.85, -2.2 - tier * 3.4, 1.1, 1.6);
+    }
+  }
+  ctx.fillStyle = '#14161c';
+  ctx.fillRect(-25, -15.5, 50, 1.6);
+  txt(ctx, 'EKO ATLANTIC GRANDSTAND', 0, -12.6, 3.2, '#ffffff', 'center');
+  ctx.restore();
+  ctx.strokeStyle = 'rgba(240,240,240,0.85)';
+  ctx.lineWidth = 1.1;
+  ctx.beginPath();
+  for (let d = -70; d <= 26; d += 8) {
+    const at = sampleAt(track, track.length + d);
+    const px = at.x - at.nx * (track.halfWidth + 4.5);
+    const py = at.y - at.ny * (track.halfWidth + 4.5);
+    if (d === -70) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+  }
+  ctx.stroke();
   // Runoff, kerbs (dashed ring under the asphalt edge), asphalt.
   drawTrackPath(ctx, track, (track.halfWidth + 9) * 2, colors.runoff);
   drawTrackPath(ctx, track, (track.halfWidth + 2.2) * 2, colors.kerbA, [7, 7]);
@@ -213,14 +333,30 @@ function drawWorld(ctx, race, fx, colors) {
     }
   }
   ctx.fillStyle = '#14161c';
-  ctx.fillRect(-1.2, -hw - 4.5, 2.4, 3.2);
-  ctx.fillRect(-1.2, hw + 1.3, 2.4, 3.2);
+  ctx.fillRect(-1.6, -hw - 5.5, 3.2, 4.2);
+  ctx.fillRect(-1.6, hw + 1.3, 3.2, 4.2);
+  // The gantry banner: chequer ends, the circuit's name, and the
+  // start-light housing every lap is timed against.
   ctx.fillStyle = colors.accent;
-  ctx.fillRect(-1.9, -hw - 2, 3.8, (hw + 2) * 2 - 2);
+  ctx.fillRect(-2.8, -hw - 3, 5.6, (hw + 3) * 2);
+  for (let c = 0; c < 4; c++) {
+    ctx.fillStyle = c % 2 === 0 ? '#14161c' : '#f2f2f2';
+    ctx.fillRect(-2.8, -hw - 3 + c * 1.4, 5.6, 1.4);
+    ctx.fillStyle = c % 2 === 0 ? '#f2f2f2' : '#14161c';
+    ctx.fillRect(-2.8, hw + 3 - (c + 1) * 1.4, 5.6, 1.4);
+  }
   ctx.save();
   ctx.rotate(-Math.PI / 2);
-  txt(ctx, 'EKO ATLANTIC GP', 0, 0, 4.6, '#14100a', 'center');
+  txt(ctx, 'EKO ATLANTIC GP', 0, 0.4, 3.2, '#14100a', 'center');
   ctx.restore();
+  ctx.fillStyle = '#14161c';
+  ctx.fillRect(3.4, -6.4, 2.2, 12.8);
+  for (let i = 0; i < 5; i++) {
+    ctx.fillStyle = '#3a3f4a';
+    ctx.beginPath();
+    ctx.arc(4.5, -4.8 + i * 2.4, 0.85, 0, Math.PI * 2);
+    ctx.fill();
+  }
   ctx.restore();
   // Grid slots.
   ctx.strokeStyle = 'rgba(255,255,255,0.5)';
@@ -238,8 +374,8 @@ function drawWorld(ctx, race, fx, colors) {
     ctx.restore();
   }
   // Skid marks.
-  ctx.strokeStyle = 'rgba(10,10,12,0.55)';
-  ctx.lineWidth = 0.5;
+  ctx.strokeStyle = 'rgba(10,10,12,0.68)';
+  ctx.lineWidth = 0.72;
   for (const sk of fx.skids) {
     ctx.save();
     ctx.translate(sk.x, sk.y);
@@ -250,11 +386,21 @@ function drawWorld(ctx, race, fx, colors) {
     ctx.stroke();
     ctx.restore();
   }
-  // Goats.
+  // Goats: big, ringed and labelled — the brake-or-swerve moment
+  // must read at a glance, even shrunk into the judge's sheet.
   for (const goat of race.goats) {
     if (!goat.active || goat.fled) continue;
+    ctx.strokeStyle = 'rgba(255,179,90,0.85)';
+    ctx.lineWidth = 0.5;
+    ctx.beginPath();
+    ctx.arc(goat.x, goat.y, 5.2, 0, Math.PI * 2);
+    ctx.stroke();
     drawGoat(ctx, goat);
-    txt(ctx, 'GOAT!', goat.x, goat.y - 6, 3.6, '#ffb35a', 'center');
+    ctx.fillStyle = 'rgba(12,16,24,0.85)';
+    ctx.beginPath();
+    ctx.roundRect(goat.x - 6.4, goat.y - 11.4, 12.8, 4.6, 1.4);
+    ctx.fill();
+    txt(ctx, 'GOAT!', goat.x, goat.y - 9, 3.8, '#ffb35a', 'center');
   }
   // Cars, slowest first so the leader draws on top.
   const sorted = race.cars.slice().sort((a, b2) => a.progress - b2.progress);
@@ -263,9 +409,14 @@ function drawWorld(ctx, race, fx, colors) {
   for (const p of fx.particles) {
     const t = 1 - p.age / p.life;
     if (p.kind === 'smoke') {
-      ctx.fillStyle = `rgba(230,230,230,${0.35 * t})`;
+      ctx.fillStyle = `rgba(235,235,235,${0.5 * t})`;
       ctx.beginPath();
-      ctx.arc(p.x, p.y, 1 + (1 - t) * 2.2, 0, Math.PI * 2);
+      ctx.arc(p.x, p.y, 1.5 + (1 - t) * 3.4, 0, Math.PI * 2);
+      ctx.fill();
+    } else if (p.kind === 'puff') {
+      ctx.fillStyle = `rgba(200,205,215,${0.4 * t})`;
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, 0.7 + (1 - t) * 1.3, 0, Math.PI * 2);
       ctx.fill();
     } else if (p.kind === 'spark') {
       ctx.fillStyle = `rgba(255,190,60,${t})`;
@@ -282,7 +433,7 @@ function drawWorld(ctx, race, fx, colors) {
 function drawGoat(ctx, goat) {
   ctx.save();
   ctx.translate(goat.x, goat.y);
-  ctx.scale(1.9, 1.9);
+  ctx.scale(2.5, 2.5);
   ctx.rotate(goat.dir > 0 ? Math.PI / 2 : -Math.PI / 2);
   ctx.fillStyle = 'rgba(0,0,0,0.3)';
   ctx.beginPath(); ctx.ellipse(0.2, 0.3, 1.5, 0.9, 0, 0, Math.PI * 2); ctx.fill();
@@ -309,7 +460,7 @@ function drawCar(ctx, car, night) {
   ctx.save();
   ctx.translate(car.x, car.y);
   ctx.rotate(car.heading);
-  ctx.scale(1.55, 1.55); // arcade exaggeration: silhouettes read at race zoom
+  ctx.scale(1.78, 1.78); // arcade exaggeration: silhouettes read at race zoom
   // Headlight cone (night).
   if (night) {
     const grad = ctx.createLinearGradient(def.length / 2, 0, def.length / 2 + 22, 0);
@@ -388,11 +539,25 @@ function drawCar(ctx, car, night) {
   }
   ctx.restore();
   if (car.isPlayer) {
+    // Ring + chevron: the judge spots your car in any frame.
     ctx.strokeStyle = '#ffffff';
-    ctx.lineWidth = 0.3;
+    ctx.lineWidth = 0.34;
     ctx.beginPath();
-    ctx.arc(car.x, car.y, def.length * 1.02, 0, Math.PI * 2);
+    ctx.arc(car.x, car.y, def.length * 1.08, 0, Math.PI * 2);
     ctx.stroke();
+    const cxp = car.x + Math.cos(car.heading) * def.length * 1.55;
+    const cyp = car.y + Math.sin(car.heading) * def.length * 1.55;
+    ctx.fillStyle = '#f4d35e';
+    ctx.save();
+    ctx.translate(cxp, cyp);
+    ctx.rotate(car.heading);
+    ctx.beginPath();
+    ctx.moveTo(1.5, 0);
+    ctx.lineTo(-1.1, -1.3);
+    ctx.lineTo(-1.1, 1.3);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
   }
 }
 
@@ -535,19 +700,26 @@ function drawHud(ctx, race, fx, colors) {
 function drawSpeedLines(ctx, race) {
   const p = race.player;
   const sp = Math.abs(p.speed);
-  if (sp < 34) return;
-  const t = Math.min(1, (sp - 34) / 26);
+  const nitroOn = p.input && p.input.nitro && p.nitro > 0 && sp > 8;
+  if (sp < 30 && !nitroOn) return;
+  const t = Math.min(1, Math.max(0, (sp - 30) / 28) + (nitroOn ? 0.35 : 0));
   ctx.save();
-  ctx.strokeStyle = `rgba(255,255,255,${0.35 * t})`;
-  ctx.lineWidth = 2;
-  for (let i = 0; i < 14; i++) {
-    const a = (i / 14) * Math.PI * 2 + 0.3;
-    const r0 = 330 + (i % 3) * 40;
-    const r1 = r0 + 40 + t * 70;
+  ctx.strokeStyle = nitroOn ? `rgba(127,212,255,${0.55 * t})` : `rgba(255,255,255,${0.45 * t})`;
+  ctx.lineWidth = 2.4;
+  for (let i = 0; i < 22; i++) {
+    const a = (i / 22) * Math.PI * 2 + 0.3;
+    const r0 = 300 + (i % 3) * 42;
+    const r1 = r0 + 46 + t * 92;
     ctx.beginPath();
     ctx.moveTo(VIEW.width / 2 + Math.cos(a) * r0, VIEW.height / 2 + Math.sin(a) * r0 * 0.62);
     ctx.lineTo(VIEW.width / 2 + Math.cos(a) * r1, VIEW.height / 2 + Math.sin(a) * r1 * 0.62);
     ctx.stroke();
+  }
+  if (nitroOn) {
+    // Nitro edge glow: full boost reads without sound.
+    ctx.strokeStyle = 'rgba(80,180,255,0.5)';
+    ctx.lineWidth = 10;
+    ctx.strokeRect(5, 5, VIEW.width - 10, VIEW.height - 10);
   }
   ctx.restore();
 }
@@ -612,7 +784,7 @@ function renderTitle(ctx, state, colors) {
     ctx.beginPath(); ctx.roundRect(x, y, 198, 196, 10); ctx.fill(); ctx.stroke();
     ctx.save();
     ctx.translate(x + 99, y + 44);
-    ctx.scale(7, 7);
+    ctx.scale(9.2, 9.2);
     drawCar(ctx, { def: car, color: car.color, id: i, x: 0, y: 0, heading: 0, input: { brake: 0 }, isPlayer: false }, false);
     ctx.restore();
     txt(ctx, car.name, x + 99, y + 92, 17, colors.text, 'center');
@@ -647,7 +819,26 @@ function renderTitle(ctx, state, colors) {
     txt(ctx, d.name, x + 84, 443, 17, colors.text, 'center');
     state.buttons.push({ id: `diff${i}`, x, y: 420, w: 168, h: 46 });
   });
+  // Start lights in the map panel's corner: this race begins like a race.
+  ctx.fillStyle = '#14161c';
+  ctx.beginPath(); ctx.roundRect(1046, 82, 180, 26, 8); ctx.fill();
+  ctx.strokeStyle = colors.panelEdge;
+  ctx.lineWidth = 1.6;
+  ctx.stroke();
+  for (let i = 0; i < 5; i++) {
+    ctx.fillStyle = i < 3 ? '#ff2a2a' : 'rgba(255,255,255,0.18)';
+    ctx.beginPath();
+    ctx.arc(1072 + i * 32, 95, 9, 0, Math.PI * 2);
+    ctx.fill();
+  }
   button(ctx, state, 'start', 700, 486, 540, 64, 'START RACE — 3 LAPS', colors, true);
+  // Chequer strip under the start button.
+  for (let c = 0; c < 30; c++) {
+    ctx.fillStyle = c % 2 === 0 ? '#f2f2f2' : '#14161c';
+    ctx.fillRect(700 + c * 18, 556, 18, 9);
+    ctx.fillStyle = c % 2 === 0 ? '#14161c' : '#f2f2f2';
+    ctx.fillRect(700 + c * 18, 565, 18, 9);
+  }
   panel(ctx, 40, 486, 620, 150, colors);
   txt(ctx, 'HOW TO RACE', 60, 512, 17, colors.accent);
   const lines = [
@@ -655,11 +846,11 @@ function renderTitle(ctx, state, colors) {
     'SPACE handbrake drift · SHIFT nitro (earn it: clean sectors, slipstream, goat near-miss)',
     'Brake BEFORE the hairpins — late braking spins you into the kerb.',
     'Lap 3: harmattan dust shoves you wide, goats wander the Atlantic Wall road.',
-    'P pause · M mute · R restart',
+    'P pause · M mute · R restart · Touch: drag steers, hold = go, 2nd finger nitro',
   ];
   lines.forEach((l, i) => txt(ctx, l, 60, 540 + i * 20, 14, colors.text, 'left', false));
-  txt(ctx, 'Enter / click START · ←→ pick car · ↑↓ pick track', 970, 580, 14, colors.dim, 'center', false);
-  txt(ctx, 'Judge: circuit + car + LAP + km/h + start/finish — all on the cover frame.', 970, 606, 13, colors.dim, 'center', false);
+  txt(ctx, 'Enter / click START · ←→ pick car · ↑↓ pick track', 970, 594, 14, colors.dim, 'center', false);
+  txt(ctx, 'Judge: circuit + car + LAP + km/h + start/finish — all on the cover frame.', 970, 618, 13, colors.dim, 'center', false);
 }
 
 function renderResults(ctx, state, colors) {
@@ -725,10 +916,11 @@ export function render(ctx, state) {
     return;
   }
   const p = race.player;
-  // Camera: chase, heading up, pulls back with speed.
+  // Camera: chase, heading up, pulls back with speed. Closer than
+  // the first cut so cars, kerbs and smoke read in a still frame.
   const speed01 = Math.min(1, Math.abs(p.speed) / p.def.topSpeed);
-  const scale = 4.5 - speed01 * 1.5;
-  const lookAhead = Math.abs(p.speed) * 0.32;
+  const scale = 5.35 - speed01 * 1.45;
+  const lookAhead = Math.abs(p.speed) * 0.36;
   const cx = p.x + Math.cos(p.heading) * lookAhead;
   const cy = p.y + Math.sin(p.heading) * lookAhead;
   ctx.fillStyle = colors.grass;

@@ -36,7 +36,7 @@ function stageCover(seed) {
   while (guard < 60 * 240 && race.phase !== PHASE_DONE) {
     const L = race.track.length;
     const inLap = ((race.player.progress % L) + L) % L;
-    if (race.player.lap === 2 && inLap > L - 175 && inLap < L - 70) break;
+    if (race.player.lap === 2 && inLap > L - 205 && inLap < L - 105) break;
     driveAi(race, fx, 0.25, { pace: 0.995, nerve: 0.8 });
     guard += 15;
   }
@@ -60,22 +60,31 @@ function stageRace(seed) {
     g.active = true;
     g.fled = false;
     g.nearDone = false;
-    g.s = race.player.progress + 34;
+    g.s = race.player.progress + 30;
     g.lat = race.player.lateral + 1.5;
     g.dir = 1;
     g.speed = 0.4;
   }
-  driveAi(race, fx, 0.35, { pace: 1.0, nerve: 0.85 });
-  fx.floats = [{ text: 'FINAL LAP — GOAT ON TRACK!', color: '#ffb35a', big: true, age: 0.1, life: 2 }];
+  // The staged driver handbrake-drifts around the goat: real input
+  // through the real physics, so the smoke, skid marks and the
+  // near-miss in frame are the game's own.
+  const driftSteps = Math.floor(0.6 / STEP);
+  for (let i = 0; i < driftSteps; i++) {
+    const inp = { throttle: 1, brake: 0, steer: -0.7, handbrake: true, nitro: true };
+    stepRace(race, inp, STEP);
+    updateFx(fx, race, STEP);
+    if (race.phase === PHASE_DONE) break;
+  }
+  fx.floats = [{ text: 'FINAL LAP: GOAT! DRIFT OR BRAKE', color: '#ffb35a', big: true, age: 0.1, life: 2 }];
   return { screen: 'race', race, fx, carIdx: 1, trackIdx: 0, bestLapStored: 0 };
 }
 
 function stageResults(seed) {
-  const race = createRace(seed, TRACKS[0], 0, { paceMul: 1 });
+  const race = createRace(seed, TRACKS[0], 0, { paceMul: 0.93 });
   const fx = createFx();
   let guard = 0;
   while (race.phase !== PHASE_DONE && guard < 60 * 400) {
-    driveAi(race, fx, 1, { pace: 1.0, nerve: 0.8 });
+    driveAi(race, fx, 1, { pace: 1.04, nerve: 0.9 });
     guard += 60;
   }
   return { screen: 'results', race, fx, carIdx: 0, trackIdx: 0, bestLapStored: 0 };

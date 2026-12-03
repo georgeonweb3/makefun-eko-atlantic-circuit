@@ -1,14 +1,18 @@
-// Keyboard and mouse input. Keys drive (arrows/WASD), Space is the
-// handbrake, Shift or X fires nitro, the mouse steers toward its
-// screen x when no steer key is held, and clicks hit the menu
-// buttons the render layer lays out.
+// Keyboard, mouse and touch input. Keys drive (arrows/WASD),
+// Space is the handbrake, Shift or X fires nitro. The mouse steers
+// toward its screen x when no steer key is held, and clicks hit
+// the menu buttons the render layer lays out. Touch: one finger
+// down is throttle, dragging it steers, holding it low on the
+// screen brakes, and a second finger fires nitro.
 
 export function createInput(canvas) {
   const keys = new Set();
+  const pointers = new Map(); // pointerId -> { x, y, type }
   const input = {
     pressed: new Set(),
     mouseX: null,
     clicks: [],
+    touchSeen: false,
   };
 
   window.addEventListener('keydown', (ev) => {
@@ -20,22 +24,52 @@ export function createInput(canvas) {
   window.addEventListener('keyup', (ev) => keys.delete(ev.key.toLowerCase()));
   window.addEventListener('blur', () => keys.clear());
 
-  canvas.addEventListener('mousemove', (ev) => {
+  const toCanvas = (ev) => {
     const rect = canvas.getBoundingClientRect();
-    input.mouseX = ((ev.clientX - rect.left) / rect.width) * canvas.width;
-  });
-  canvas.addEventListener('mousedown', (ev) => {
-    const rect = canvas.getBoundingClientRect();
-    input.clicks.push({
+    return {
       x: ((ev.clientX - rect.left) / rect.width) * canvas.width,
       y: ((ev.clientY - rect.top) / rect.height) * canvas.height,
-    });
+    };
+  };
+
+  canvas.addEventListener('pointermove', (ev) => {
+    const p = toCanvas(ev);
+    if (ev.pointerType === 'mouse') input.mouseX = p.x;
+    if (pointers.has(ev.pointerId)) pointers.set(ev.pointerId, { ...p, type: ev.pointerType });
   });
+  canvas.addEventListener('pointerdown', (ev) => {
+    const p = toCanvas(ev);
+    pointers.set(ev.pointerId, { ...p, type: ev.pointerType });
+    if (ev.pointerType === 'touch') {
+      input.touchSeen = true;
+      ev.preventDefault();
+    }
+    if (ev.pointerType === 'mouse') input.mouseX = p.x;
+    input.clicks.push(p);
+  });
+  const releasePointer = (ev) => pointers.delete(ev.pointerId);
+  canvas.addEventListener('pointerup', releasePointer);
+  canvas.addEventListener('pointercancel', releasePointer);
   canvas.addEventListener('mouseleave', () => { input.mouseX = null; });
 
-  // The driving controls for one sim step. Mouse steering aims the
-  // car at the pointer's side of the screen centre.
+  // The driving controls for one sim step. Touch wins while a
+  // finger is down; otherwise keys, then mouse steering toward
+  // the pointer's side of the screen centre.
   input.poll = () => {
+    const touches = [...pointers.values()].filter((p) => p.type === 'touch');
+    if (touches.length) {
+      const main = touches[0];
+      let steer = Math.max(-1, Math.min(1, (main.x - canvas.width / 2) / 200));
+      if (Math.abs(steer) < 0.1) steer = 0;
+      const braking = main.y > canvas.height * 0.8;
+      return {
+        throttle: braking ? 0 : 1,
+        brake: braking ? 1 : 0,
+        steer,
+        handbrake: touches.length >= 3,
+        nitro: touches.length >= 2,
+      };
+    }
     let steer = 0;
     if (keys.has('arrowleft') || keys.has('a')) steer -= 1;
     if (keys.has('arrowright') || keys.has('d')) steer += 1;

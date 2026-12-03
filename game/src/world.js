@@ -101,20 +101,31 @@ function aiTargetSpeed(race, car) {
   const look = 30 + car.speed * 2.6;
   let target = car.def.topSpeed;
   const steps = Math.ceil(look / 8);
+  // The AI brakes to the same grip limit the physics enforces:
+  // corner speed where lateral load (v^2 * curvature) meets the
+  // tyre limit. Brake early, stay inside it, carry the speed.
+  const latMax = car.def.grip * 15.2 * (1 - car.tyreWear);
   for (let i = 1; i <= steps; i += 1) {
     const at = sampleAt(track, car.progress + i * 8);
     const dist = i * 8;
-    const reachable = Math.sqrt(at.lineSpeed * at.lineSpeed + 2 * car.def.brake * 0.82 * dist);
+    const gripCap = Math.sqrt(latMax / Math.max(Math.abs(at.curve), 0.0004)) * 0.94;
+    const cornerSpeed = Math.min(at.lineSpeed, gripCap);
+    const reachable = Math.sqrt(cornerSpeed * cornerSpeed + 2 * car.def.brake * 0.82 * dist);
     if (reachable < target) target = reachable;
   }
   let pace = ai.pace * (1 + TUNE.lapPaceGain * (car.lap - 1));
   // Rubber band: the field stays close for a whole race. Rivals far
   // behind the player find a little pace; leaders ease a touch.
   const gapToPlayer = car.progress - race.player.progress;
-  const band = Math.max(-1, Math.min(1, -gapToPlayer / 260));
+  const band = Math.max(-1, Math.min(1, -gapToPlayer / 150));
   pace *= 1 + band * TUNE.rubberBand;
   if (car.tyreWear > 0.1) pace *= 1 - (car.tyreWear - 0.1) * 0.12;
-  return Math.min(car.def.topSpeed * 1.02, target * pace * (0.94 + ai.nerve * 0.08));
+  // Nerve buys speed on the straights; in the corners it is
+  // damped so brave rivals brake late but not suicidally.
+  const nerveMul = 0.94 + ai.nerve * 0.08;
+  const cornering = target < car.def.topSpeed * 0.7;
+  const effMul = cornering ? 1 + (nerveMul - 1) * 0.4 : nerveMul;
+  return Math.min(car.def.topSpeed * 1.07, target * pace * effMul);
 }
 
 function aiDrive(race, car, dt) {
@@ -141,6 +152,37 @@ function aiDrive(race, car, dt) {
       input.throttle = 0.5;
       input.brake = 0;
       input.handbrake = true; // handbrake turn: rotate in place, no creep deadlock
+    }
+    return;
+  }
+  // Stall recovery: a car nosed into the wall at crawl speed has
+  // almost no steering authority, so throttle alone just grinds
+  // along the barrier forever. Detect the stall and handbrake-turn
+  // back toward the racing line (the handbrake keeps turn rate
+  // alive at crawl speed), then race on.
+  if ((Math.abs(car.speed) < 2.2 || car.wrongWay) && race.phase === PHASE_RACING) {
+    ai.stallT = (ai.stallT ?? 0) + dt;
+  } else if (Math.abs(car.speed) > 4 && !car.wrongWay) {
+    ai.stallT = 0;
+  }
+  if ((ai.stallT ?? 0) > 1.0) {
+    const target = sampleAt(track, car.prevS + 20);
+    const want = Math.atan2(target.y - car.y, target.x - car.x);
+    const err = angleWrap(want - car.heading);
+    input.nitro = false;
+    if (ai.stallT > 3.2 && ai.stallT < 5.6) {
+      // Forward turn is not working (nose buried in the wall):
+      // reverse out with opposite lock, then try forward again.
+      input.steer = Math.max(-1, Math.min(1, -err * 2.6));
+      input.handbrake = false;
+      input.throttle = 0;
+      input.brake = 1;
+    } else {
+      if (ai.stallT >= 5.6) ai.stallT = 1.4;
+      input.steer = Math.max(-1, Math.min(1, err * 2.6));
+      input.handbrake = true;
+      input.throttle = 0.65;
+      input.brake = 0;
     }
     return;
   }
@@ -243,18 +285,31 @@ function integrateCar(race, car, dt) {
     // that is the whole cornering game.
     const curveHere = sampleAt(track, car.prevS).curve;
     const latLoad = vFwd * vFwd * Math.abs(curveHere);
-    const latMax = def.grip * 16.5 * (1 - car.tyreWear);
+    const latMax = def.grip * 15.2 * (1 - car.tyreWear);
     const over = latMax > 0 ? latLoad / latMax - 1 : 0;
     let steerAuthority = 1;
     if (over > 0) {
-      steerAuthority = Math.max(0.3, 1 - over * 0.85);
-      vLat -= Math.sign(curveHere) * over * 20 * dt;
-      vFwd -= over * 3.5 * dt;
-      car.tyreWear = Math.min(0.22, car.tyreWear + over * 0.004 * dt * 60 * 0.02);
+      // Beyond the limit the front washes wide, the tyres scrub
+      // speed off and wear fast, and staying far beyond it spins
+      // the car. Braking early is simply faster.
+      steerAuthority = Math.max(0.15, 1 - over * 1.15);
+      vLat -= Math.sign(curveHere) * over * 34 * dt;
+      vFwd -= over * 9 * dt;
+      car.tyreWear = Math.min(0.18, car.tyreWear + over * 0.02 * dt);
+      car.overT = (car.overT ?? 0) + dt;
+      if (over > 0.8 && car.overT > 0.5 && Math.abs(vLat) > 5 && car.spinT <= 0) {
+        car.spinT = TUNE.spinTime;
+        car.spinDir = Math.sign(curveHere) || 1;
+        car.stats.spins += 1;
+        car.overT = 0;
+        emit(race, 'spin', car);
+      }
       if (over > 0.35 && car.isPlayer && race.time - (car.lastUnderT ?? -9) > 3.5) {
         car.lastUnderT = race.time;
         emit(race, 'understeer', car);
       }
+    } else {
+      car.overT = 0;
     }
     // Turn: quicker at moderate speed, calmer flat-out, sharper in a drift.
     // A held handbrake at crawl speed still rotates the car (recovery turns).
@@ -363,7 +418,7 @@ function integrateCar(race, car, dt) {
   const clamped = Math.max(-4, Math.min(4, delta));
   car.progress += clamped;
   car.prevS = near.s;
-  if (clamped < -0.02 && Math.abs(car.speed) > 5) {
+  if (clamped < -0.02 && Math.abs(car.speed) > 2.2) {
     car.wrongWayT += dt;
     if (car.wrongWayT > 0.8 && !car.wrongWay) { car.wrongWay = true; if (car.isPlayer) emit(race, 'wrongWay', car); }
   } else {

@@ -108,16 +108,16 @@ export const TUNE = {
   nitroSlipstream: 4, // per second in the tow
   nitroDrift: 3, // per second of clean held drift
   nitroDustWall: 22, // clean pass through the Harmattan Wall
-  rubberBand: 0.05, // AI pace swing by gap to the player, ±5%
+  rubberBand: 0.07, // AI pace swing by gap to the player, ±7%
   lapPaceGain: 0.015, // rivals find 1.5% a lap
   goatNearNitro: 16, // clean near-miss on a Lap-3 goat
   goatHitSlow: 0.45, // speed kept after clipping a goat
 };
 
 export const DIFFICULTIES = [
-  { id: 'easy', name: 'Easy', pace: 0.94, blurb: 'Rivals lift off early. Learn the corners.' },
-  { id: 'normal', name: 'Normal', pace: 1.0, blurb: 'A fair fight to the last sector.' },
-  { id: 'hard', name: 'Hard', pace: 1.03, blurb: 'Late brakers. No gifts.' },
+  { id: 'easy', name: 'Easy', pace: 0.90, blurb: 'Rivals lift off early. Learn the corners.' },
+  { id: 'normal', name: 'Normal', pace: 0.97, blurb: 'A fair fight to the last sector.' },
+  { id: 'hard', name: 'Hard', pace: 1.02, blurb: 'Late brakers. No gifts.' },
 ];
 
 export const COLORS = {
